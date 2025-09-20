@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Matrix Rain — Secure Session (Improved)</title>
+<style>
+  :root{
+    --neon1: rgba(64,200,255,0.98);
+    --neon2: rgba(80,220,120,0.95);
+    --bg: #000;
+  }
+  html,body{height:100%;margin:0;background:var(--bg);font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", monospace;color:#9fe8ff;}
+  #linea7{position:relative;width:100%;height:100vh;overflow:hidden;background:#000}
+  canvas#matrix{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
+
+  /* Center translucent log panel */
+  .ui-box{
+    position:relative;z-index:2;max-width:84%;margin:44px auto;color:#cff6ff;
+    padding:16px 20px;border-radius:16px;background:linear-gradient(180deg, rgba(0,18,30,0.17), rgba(0,10,18,0.08));
+    border:1px solid rgba(64,200,255,0.08);backdrop-filter: blur(4px);
+    box-shadow: inset 0 0 30px rgba(0,0,0,0.4);
+    min-height:150px; max-height:48vh; overflow:hidden;
+  }
+  .ui-title{font-size:16px;letter-spacing:2px;text-align:center;margin-bottom:8px;font-weight:700;color:var(--neon1)}
+  .log-list{font-size:13px;line-height:1.35; color:#bfeeff; margin:0; padding:0; list-style:none; overflow:auto; max-height:calc(48vh - 56px);}
+
+  .log-line{opacity:0; margin:4px 0; white-space:pre-wrap; transition:opacity .28s, transform .32s;}
+  .log-line.visible{opacity:1; transform:translateY(0)}
+  .log-line.dim{opacity:0.45; font-size:12.6px}
+
+  /* Bottom progress area */
+  .bottom-bar{
+    position:absolute;left:50%;transform:translateX(-50%);bottom:24px;z-index:2;
+    width:90%;max-width:980px;color:#d6f6ff;padding:10px 14px;border-radius:40px;
+    background: rgba(0,0,0,0.22); border:2px solid rgba(64,200,255,0.10);
+    display:flex;align-items:center;gap:14px; box-shadow:0 10px 30px rgba(0,0,0,0.6);
+  }
+  .progress{flex:1;height:14px;background:rgba(255,255,255,0.04);border-radius:14px;overflow:hidden;position:relative}
+  .bar{position:absolute;left:0;top:0;height:100%;width:0;border-radius:14px;
+       background:linear-gradient(90deg,var(--neon1), rgba(0,120,255,0.82)); box-shadow:0 8px 30px rgba(0,120,255,0.06) inset;}
+  .bar::after{content:'';position:absolute;right:8px;top:50%;transform:translateY(-50%);width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,0.95);opacity:0.12;filter:blur(4px)}
+  .percent{min-width:48px;text-align:right;font-weight:800;color:#cdeeff}
+
+  .left-dot{width:14px;height:8px;border-radius:4px;background:linear-gradient(90deg,#80e0ff,#0066ff);box-shadow:0 3px 12px rgba(0,120,255,0.08)}
+  .watermark{position:fixed;left:14px;bottom:12px;z-index:3;color:rgba(160,230,255,0.95);font-weight:800;font-size:12px;letter-spacing:1px;
+    background:rgba(0,0,0,0.18);padding:6px 10px;border-radius:10px;border:1px solid rgba(64,200,255,0.06);cursor:pointer}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:80px;background:#00202b;color:#cfefff;padding:8px 12px;border-radius:8px;z-index:4;opacity:0;transition:opacity .25s}
+  .toast.show{opacity:1}
+  /* progress complete pulse */
+  .complete-pulse{animation:pulseGlow 1.2s ease-in-out infinite}
+  @keyframes pulseGlow{0%{box-shadow:0 0 10px rgba(64,200,255,0.12)}50%{box-shadow:0 0 28px rgba(64,200,255,0.28)}100%{box-shadow:0 0 10px rgba(64,200,255,0.12)}}
+
+  @media (max-width:520px){
+    .ui-box{margin:18px auto;padding:12px;border-radius:12px}
+    .ui-title{font-size:14px}
+    .log-list{font-size:12.4px}
+  }
+</style>
+</head>
+<body>
+  <div id="linea7">
+    <canvas id="matrix"></canvas>
+
+    <div class="ui-box" aria-live="polite">
+      <div class="ui-title">SECURE SESSION INIT</div>
+      <ul class="log-list" id="logList"></ul>
+    </div>
+
+    <div class="bottom-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+      <div class="left-dot" aria-hidden="true"></div>
+      <div style="min-width:170px;font-weight:700">Device Connecting Started...</div>
+      <div class="progress" aria-hidden="true"><div class="bar" id="progressBar"></div></div>
+      <div class="percent" id="progressPercent">0%</div>
+    </div>
+
+    <div class="watermark" id="watermark">MADE BY - @FUN_786</div>
+    <div class="toast" id="toast">Copied @FUN_786</div>
+  </div>
+
+<script>
+/* ================= CONFIG (change these values if needed) ================= */
+const CONFIG = {
+  fontSize: 14,         // smaller = denser matrix (12..18)
+  density: 1.0,         // 0.2..1.0 (1 max)
+  speedRange: [2,6],    // px/frame
+  fadeAlpha: 0.06,      // trail fade
+  progressDuration: 7000, // ms  (0->100)
+  typeSpeed: 24,        // chars per second for typewriter (higher = faster)
+  maxLogLines: 9        // how many recent lines to keep visible
+};
+/* ================= END CONFIG ================= */
+
+/* ------------------ Matrix Rain (optimized) ------------------ */
+(function(){
+  const canvas = document.getElementById('matrix');
+  const ctx = canvas.getContext('2d', { alpha: true });
+  const DPR = Math.max(1, window.devicePixelRatio || 1);
+  let W = 0, H = 0, cols = [];
+  const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*+=?/[]{}()<>|~^*!:;.,';
+  const COLORS = ['rgba(64,200,255,0.98)','rgba(80,220,120,0.95)','rgba(200,120,255,0.95)','rgba(140,170,255,0.94)'];
+
+  function initCanvas(){
+    const parent = canvas.parentElement;
+    W = Math.max(320, parent.clientWidth);
+    H = Math.max(320, parent.clientHeight);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.font = CONFIG.fontSize + 'px monospace';
+    // build columns
+    cols = [];
+    const base = Math.floor(W / CONFIG.fontSize);
+    const count = Math.max(1, Math.floor(base * CONFIG.density));
+    for(let i=0;i<count;i++){
+      cols.push({
+        x: i * CONFIG.fontSize + (Math.random()*6 - 3),
+        y: Math.random() * -H,
+        speed: CONFIG.speedRange[0] + Math.random() * (CONFIG.speedRange[1] - CONFIG.speedRange[0]),
+        charTimer: 0,
+        charInterval: 2 + Math.floor(Math.random()*6),
+        color: COLORS[Math.floor(Math.random()*COLORS.length)]
+      });
+    }
+  }
+
+  function draw(){
+    // fade rectangle for trails
+    ctx.fillStyle = 'rgba(0,0,0,' + CONFIG.fadeAlpha + ')';
+    ctx.fillRect(0,0,W,H);
+
+    for(let i=0;i<cols.length;i++){
+      const c = cols[i];
+      c.charTimer++;
+      if(c.charTimer % c.charInterval === 0) c.char = CHARS.charAt(Math.floor(Math.random()*CHARS.length));
+
+      // head
+      ctx.globalAlpha = 0.98;
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.char || CHARS.charAt(Math.floor(Math.random()*CHARS.length)), c.x, c.y);
+
+      // trail
+      ctx.globalAlpha = 0.22;
+      for(let t=1;t<=4;t++){
+        ctx.fillText(CHARS.charAt(Math.floor(Math.random()*CHARS.length)), c.x, c.y - (t * CONFIG.fontSize * 0.62));
+      }
+
+      c.y += c.speed;
+      if(c.y > H + 40) {
+        c.y = (Math.random() > 0.8) ? -10 - (Math.random() * H * 0.25) : -10 - Math.random() * 40;
+        c.speed = CONFIG.speedRange[0] + Math.random() * (CONFIG.speedRange[1] - CONFIG.speedRange[0]);
+        c.color = COLORS[Math.floor(Math.random()*COLORS.length)];
+      }
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(draw);
+  }
+
+  window.addEventListener('resize', ()=>{ clearTimeout(window._mr); window._mr = setTimeout(()=>{ initCanvas(); }, 140); });
+  if(document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', ()=>{ initCanvas(); requestAnimationFrame(draw); });}
+  else { initCanvas(); requestAnimationFrame(draw); }
+
+  // expose quick tweaks
+  window.__matrixConfig = {
+    setFont: v => { CONFIG.fontSize = v; initCanvas(); },
+    setDensity: v => { CONFIG.density = v; initCanvas(); }
+  };
+})();
+
+/* ------------------ Progress (smooth easing) ------------------ */
+(function(){
+  const bar = document.getElementById('progressBar');
+  const pct = document.getElementById('progressPercent');
+  const duration = Math.max(1500, CONFIG.progressDuration);
+  const start = performance.now();
+
+  // easeOutCubic
+  function easeOutCubic(t){ return 1 - Math.pow(1 - t, 3); }
+
+  function frame(now){
+    let t = (now - start) / duration;
+    if(t > 1) t = 1;
+    const eased = easeOutCubic(t);
+    const percent = Math.floor(eased * 100);
+    bar.style.width = percent + '%';
+    pct.textContent = percent + '%';
+
+    if(t < 1){
+      requestAnimationFrame(frame);
+    } else {
+      // COMPLETE state: add glow/pulse class
+      bar.classList.add('complete-pulse');
+      // optional hook
+      if(typeof window.onProgressComplete === 'function') {
+        try { window.onProgressComplete(); } catch(e){ console.error(e); }
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+})();
+
+/* ------------------ Logs with typewriter effect + scroll + limit ------------------ */
+(function(){
+  const logList = document.getElementById('logList');
+  // messages can be dynamic; sample list:
+  const messages = [
+    "[00:00:00.012] [BOOT] Initializing secure session",
+    "[00:00:00.210] [OK] Handshake with local environment complete",
+    "[00:00:00.480] [INFO] Device: REALME RMX3782",
+    "[00:00:00.520] [INFO] Server gateway: 192.168.31.1",
+    "[00:00:00.640] [INFO] Session UID: USR-983046915",
+    "[00:00:01.200] [ALLOC] Reserving temporary buffers...",
+    "[00:00:01.500] [OK] Buffers ready (128KB)",
+    "[00:00:01.800] [HOOK] Injecting background service hooks",
+    "[00:00:02.200] [OK] Hooks verified"
+  ];
+
+  let idx = 0;
+  const charDelay = 1000 / Math.max(8, Math.min(60, CONFIG.typeSpeed)); // ms per char
+
+  function pushLine(lineText, cb) {
+    // create li
+    const li = document.createElement('li');
+    li.className = 'log-line';
+    logList.appendChild(li);
+
+    // ensure only last N lines remain
+    while(logList.children.length > CONFIG.maxLogLines) {
+      logList.removeChild(logList.children[0]);
+    }
+
+    // typewriter
+    let p = 0;
+    function tick(){
+      if(p <= lineText.length) {
+        li.textContent = lineText.slice(0, p);
+        p++;
+        // scroll to bottom
+        logList.scrollTop = logList.scrollHeight;
+        setTimeout(tick, charDelay);
+      } else {
+        // show fully and mark visible
+        li.classList.add('visible');
+        // dim older lines a bit
+        Array.from(logList.children).forEach((el, i, arr) => {
+          if(i < arr.length - 3) el.classList.add('dim'); else el.classList.remove('dim');
+        });
+        if(cb) cb();
+      }
+    }
+    tick();
+  }
+
+  function nextMessage(){
+    if(idx < messages.length){
+      pushLine(messages[idx], ()=> {
+        idx++;
+        setTimeout(nextMessage, 700); // delay before next line starts typing
+      });
+    } else {
+      // optional: loop or stop
+      // setTimeout(() => { idx = 0; nextMessage(); }, 3000);
+    }
+  }
+  // start after small delay so UI loads
+  setTimeout(nextMessage, 400);
+})();
+
+/* ------------------ Watermark click: copy to clipboard + toast ------------------ */
+(function(){
+  const wm = document.getElementById('watermark'), toast = document.getElementById('toast');
+  wm.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText('@FUN_786');
+      toast.textContent = 'Copied @FUN_786';
+    } catch(e) {
+      toast.textContent = 'Copied';
+    }
+    toast.classList.add('show');
+    setTimeout(()=>toast.classList.remove('show'),1400);
+  });
+})();
+
+/* ------------------ Optional hook example ------------------ */
+// window.onProgressComplete = function(){ alert('Progress finished — do next step.'); };
+</script>
+</body>
+</html>
